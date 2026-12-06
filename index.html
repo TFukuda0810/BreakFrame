@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' blob:; style-src 'self'; img-src 'self' data: blob:; media-src blob:; connect-src blob:; worker-src 'self' blob:; form-action 'none'; base-uri 'none'">
+<link rel="icon" href="data:,">
+<meta name="theme-color" content="#101114">
+<title>Motion Loop</title>
+<link rel="stylesheet" href="./style.css">
+<script type="module" src="./app.js"></script>
+</head>
+<body>
+<main>
+<header><h1>Motion Loop</h1><button id="choose" class="primary">Open Video</button><input id="file" type="file" accept="video/*,.mp4,.mov" hidden></header>
+<section id="editor" hidden aria-label="Video editor">
+  <div id="stage"><div id="picture"><video id="video" playsinline preload="auto"></video>
+    <div id="cropBox" hidden>
+      <button data-edge="n" aria-label="Top edge"></button>
+      <button data-edge="e" aria-label="Right edge"></button>
+      <button data-edge="s" aria-label="Bottom edge"></button>
+      <button data-edge="w" aria-label="Left edge"></button>
+      <button data-edge="nw" aria-label="Top left corner"></button>
+      <button data-edge="ne" aria-label="Top right corner"></button>
+      <button data-edge="sw" aria-label="Bottom left corner"></button>
+      <button data-edge="se" aria-label="Bottom right corner"></button>
+    </div>
+  </div></div>
+  <div class="time"><output id="position">0:00.00</output><output id="rangeText"></output></div>
+  <div id="timeline">
+    <div id="frames" aria-hidden="true"></div><div id="selection"></div><div id="cursor"></div>
+    <button id="start" class="handle" aria-label="Loop start"></button><button id="end" class="handle" aria-label="Loop end"></button>
+  </div>
+  <div class="modes" role="group" aria-label="Playback mode">
+    <button id="loopMode" aria-pressed="true">Loop</button><button id="flip" aria-pressed="false">Frame</button>
+  </div>
+  <div id="loopControls" class="transport">
+    <button id="play" aria-label="Play loop"><span aria-hidden="true">▶</span></button>
+    <div id="rates" role="group" aria-label="Playback speed">
+      <button data-rate=".25" aria-pressed="false">0.25×</button><button data-rate=".5" aria-pressed="false">0.5×</button><button data-rate="1" aria-pressed="true">1×</button>
+    </div>
+  </div>
+  <div id="flipControls" hidden>
+    <button id="prev" class="step" aria-label="Previous frame"><span aria-hidden="true">◀</span></button>
+    <button id="next" class="step" aria-label="Next frame"><span aria-hidden="true">▶</span></button>
+  </div>
+  <div class="row actions">
+    <button id="crop">Crop</button><button id="resetCrop" hidden>Reset Crop</button>
+    <button id="save">Save Clip</button><button id="export">Export MP4</button>
+    <a id="download" hidden>Download MP4</a><button id="share" hidden>Share or Save to Files</button>
+  </div>
+</section>
+<p id="status" role="status"></p>
+<section id="library" aria-labelledby="savedTitle"><h2 id="savedTitle">Saved Clips</h2><ul id="saved"></ul><p id="empty">No saved clips yet.</p></section>
+<dialog id="saveDialog"><form id="saveForm">
+<label for="name">Clip name</label><input id="name" maxlength="80" required>
+<div class="row"><button id="cancelSave" type="button">Cancel</button><button class="primary">Save</button></div>
+</form></dialog>
+</main>
+</body>
+</html>
