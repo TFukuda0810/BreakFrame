@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="ja">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -29,35 +29,24 @@
     </div>
   </div></div>
   <div class="time"><output id="position">0:00.00</output><output id="rangeText"></output></div>
-  <div id="timeline">
+  <div id="timeline" role="slider" tabindex="0" aria-label="再生位置" aria-describedby="scrubHint">
     <div id="frames" aria-hidden="true"></div><div id="selection"></div><div id="cursor"></div>
     <button id="start" class="handle" aria-label="Loop start"></button><button id="end" class="handle" aria-label="Loop end"></button>
   </div>
-  <div class="modes" role="group" aria-label="Playback mode">
-    <button id="loopMode" aria-pressed="true">Loop</button><button id="flip" aria-pressed="false">Frame</button>
-  </div>
+  <div id="scrubHint">左右になぞって移動 · 指を上にずらすと微調整</div>
   <div id="loopControls" class="transport">
     <button id="play" aria-label="Play loop"><span aria-hidden="true">▶</span></button>
     <div id="rates" role="group" aria-label="Playback speed">
       <button data-rate=".25" aria-pressed="false">0.25×</button><button data-rate=".5" aria-pressed="false">0.5×</button><button data-rate="1" aria-pressed="true">1×</button>
     </div>
   </div>
-  <div id="flipControls" hidden>
-    <button id="prev" class="step" aria-label="Previous frame"><span aria-hidden="true">◀</span></button>
-    <button id="next" class="step" aria-label="Next frame"><span aria-hidden="true">▶</span></button>
-  </div>
   <div class="row actions">
     <button id="crop">Crop</button><button id="resetCrop" hidden>Reset Crop</button>
-    <button id="save">Save Clip</button><button id="export">Export MP4</button>
-    <a id="download" hidden>Download MP4</a><button id="share" hidden>Share or Save to Files</button>
+    <button id="export" class="primary">写真に保存</button>
   </div>
 </section>
 <p id="status" role="status"></p>
-<section id="library" aria-labelledby="savedTitle"><h2 id="savedTitle">Saved Clips</h2><ul id="saved"></ul><p id="empty">No saved clips yet.</p></section>
-<dialog id="saveDialog"><form id="saveForm">
-<label for="name">Clip name</label><input id="name" maxlength="80" required>
-<div class="row"><button id="cancelSave" type="button">Cancel</button><button class="primary">Save</button></div>
-</form></dialog>
+<section id="library" hidden><h2>以前のクリップ</h2><ul id="saved"></ul></section>
 </main>
 </body>
 </html>
