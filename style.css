@@ -6,7 +6,7 @@ button{font:inherit;font-weight:650;min-height:44px;padding:8px 12px;border:1px 
 .time{padding:10px 0;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}#timeline{position:relative;margin:4px 24px 0;height:76px;touch-action:none;cursor:ew-resize}
 #frames{display:flex;overflow:hidden;height:100%;background:repeating-linear-gradient(90deg,#32363e 0 1px,#202228 1px 12.5%)}
 #frames::after{content:"";position:absolute;inset:0;border-radius:7px;background:linear-gradient(to right,#08090bb0 var(--start),transparent var(--start) var(--end),#08090bb0 var(--end))}
-#frames img{min-width:0;flex:1;object-fit:cover;pointer-events:none}
+#frames canvas{min-width:0;flex:1;object-fit:cover;pointer-events:none}
 #selection{position:absolute;inset:0;border-block:3px solid var(--accent);pointer-events:none;}
 #cursor{position:absolute;top:-3px;bottom:-3px;width:3px;transform:translateX(-50%);background:white;box-shadow:0 0 4px black;pointer-events:none;z-index:1;border-radius:4px}
 #cursor::before{content:"";position:absolute;left:50%;transform:translateX(-50%);top:-4px;width:15px;height:9px;border-radius:5px;background:white}
@@ -61,3 +61,6 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{outline:2px solid 
 #play{min-width:46px;font-size:17px;background:#202228;border-color:transparent}
 .actions{justify-content:center;margin-top:16px}
 .actions>button:not(.primary){background:transparent;color:var(--text)}
+
+#library p{font-size:13px;color:var(--muted)}
+#saved button:last-child{color:#ffaaa5}

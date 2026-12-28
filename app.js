@@ -18,6 +18,10 @@ let cropping = false;
 let requestedTime;
 let playbackTick;
 let exportBusy = false;
+let activeConversion;
+let seekTick;
+let pendingSeek;
+let timelineInput;
 let libraryDb;
 let mediaModule;
 
@@ -34,7 +38,12 @@ function database() {
       request.result.createObjectStore('videos', { keyPath: 'id' });
       request.result.createObjectStore('moves', { keyPath: 'id' });
     };
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onclose = () => { libraryDb = undefined; };
+      db.onversionchange = () => { db.close(); libraryDb = undefined; };
+      resolve(db);
+    };
     request.onerror = () => reject(request.error);
   }).catch((error) => { libraryDb = undefined; throw error; });
   return libraryDb;
@@ -51,13 +60,22 @@ async function read(store, key) {
 }
 
 function clearExport() {
+  if (activeConversion) {
+    activeConversion.cancel().catch(error => console.warn('Cancel:', error));
+    activeConversion = undefined;
+  }
   preparedFile = undefined;
-  $('export').textContent = '写真に保存';
-  status('');
+  if ($('export').textContent !== '写真に保存') $('export').textContent = '写真に保存';
+  if ($('status').textContent) status('');
 }
 
 function openVideo(file, move) {
   video.pause();
+  cancelAnimationFrame(seekTick);
+  seekTick = undefined;
+  pendingSeek = undefined;
+  timelineInput?.dispose();
+  timelineInput = undefined;
   clearExport();
   $('frames').replaceChildren();
   $('editor').hidden = true;
@@ -65,7 +83,8 @@ function openVideo(file, move) {
   status('Opening video…');
   if (objectUrl) URL.revokeObjectURL(objectUrl);
   objectUrl = URL.createObjectURL(file);
-  const current = { file, start: move?.start ?? 0, end: move?.end,
+  const current = { file, sourceId: move?.sourceId, id: move?.id, name: move?.name,
+    start: move?.start ?? 0, end: move?.end,
     crop: move?.crop ?? fullCrop(), rate: move?.rate ?? 1, cropInitialized: Boolean(move) };
   state = current;
   cropping = false;
@@ -100,6 +119,7 @@ async function prepareTimeline(current) {
     const lib = await media();
     if (state !== current) return;
     input = new lib.Input({ source: new lib.BlobSource(current.file), formats: lib.ALL_FORMATS });
+    timelineInput = input;
     const track = await input.getPrimaryVideoTrack();
     if (!track) return;
     const thumbnails = new lib.CanvasSink(track, { width: 112, height: 64, fit: 'cover', poolSize: 2 });
@@ -108,20 +128,16 @@ async function prepareTimeline(current) {
       if (state !== current) return;
       const sample = await thumbnails.getCanvas(duration * (i + .5) / 8);
       if (state !== current) return;
-      const image = new Image();
-      image.alt = '';
-      if (sample) {
-        const canvas = document.createElement('canvas');
-        canvas.width = sample.canvas.width;
-        canvas.height = sample.canvas.height;
-        canvas.getContext('2d').drawImage(sample.canvas, 0, 0);
-        image.src = canvas.toDataURL('image/jpeg', .7);
-      }
-      $('frames').append(image);
+      const canvas = document.createElement('canvas');
+      canvas.width = 112;
+      canvas.height = 64;
+      if (sample) canvas.getContext('2d').drawImage(sample.canvas, 0, 0);
+      $('frames').append(canvas);
     }
   } catch (error) {
-    console.warn('Timeline:', error);
+    if (state === current) console.warn('Timeline:', error);
   } finally {
+    if (timelineInput === input) timelineInput = undefined;
     input?.dispose();
   }
 }
@@ -138,6 +154,10 @@ function layout() {
   video.style.height = video.videoHeight * scale + 'px';
   video.style.left = -rect.x * video.videoWidth * scale + 'px';
   video.style.top = -rect.y * video.videoHeight * scale + 'px';
+  updateCropBox();
+}
+
+function updateCropBox() {
   const box = $('cropBox');
   box.hidden = !cropping;
   $('picture').classList.toggle('cropping', cropping);
@@ -151,26 +171,47 @@ function layout() {
 
 function updateTime(time = requestedTime ?? video.currentTime) {
   if (!state || $('editor').hidden) return;
-  const percent = (value) => (100 * value / video.duration) + '%';
-  $('timeline').style.setProperty('--start', percent(state.start));
-  $('timeline').style.setProperty('--end', percent(state.end));
-  $('selection').style.left = percent(state.start);
-  $('selection').style.right = percent(video.duration - state.end);
+  const percent = value => (100 * value / video.duration) + '%';
+  if (state.renderedStart !== state.start || state.renderedEnd !== state.end) {
+    state.renderedStart = state.start;
+    state.renderedEnd = state.end;
+    timeline.style.setProperty('--start', percent(state.start));
+    timeline.style.setProperty('--end', percent(state.end));
+    $('selection').style.left = $('start').style.left = percent(state.start);
+    $('selection').style.right = percent(video.duration - state.end);
+    $('end').style.left = percent(state.end);
+    $('rangeText').value = clock(state.start) + ' – ' + clock(state.end);
+  }
+  const label = clock(time);
+  if (state.renderedTime === label) return;
+  state.renderedTime = label;
   $('cursor').style.left = percent(time);
-  $('start').style.left = percent(state.start);
-  $('end').style.left = percent(state.end);
-  $('position').value = clock(time);
-  $('timeline').setAttribute('aria-valuenow', (100 * time / video.duration).toFixed(2));
-  $('timeline').setAttribute('aria-valuetext', clock(time));
-  $('rangeText').value = clock(state.start) + ' – ' + clock(state.end);
+  $('position').value = label;
+  timeline.setAttribute('aria-valuenow', (100 * time / video.duration).toFixed(2));
+  timeline.setAttribute('aria-valuetext', label);
+}
 
+// Keep only the newest drag target while the decoder finishes the previous seek.
+function flushSeek(force = false) {
+  if (pendingSeek === undefined || (video.seeking && !force)) return;
+  const time = pendingSeek;
+  pendingSeek = undefined;
+  if (Math.abs(video.currentTime - time) > .0001) video.currentTime = time;
+  else if (!video.seeking) requestedTime = undefined;
 }
 
 function seek(time) {
-  requestedTime = clamp(time, 0, video.duration);
-  if (Math.abs(video.currentTime - requestedTime) > .0001) video.currentTime = requestedTime;
-  else if (!video.seeking) requestedTime = undefined;
-  updateTime();
+  requestedTime = pendingSeek = clamp(time, 0, video.duration);
+  if (timeline.classList.contains('dragging')) {
+    seekTick ??= requestAnimationFrame(() => {
+      seekTick = undefined;
+      updateTime();
+      flushSeek();
+    });
+  } else {
+    flushSeek(true);
+    updateTime();
+  }
 }
 
 function playbackLoop() {
@@ -238,6 +279,79 @@ function timelineTime(event) {
   return clamp((event.clientX - rect.left) / rect.width, 0, 1) * video.duration;
 }
 
+// Keep the source and its clip records consistent even if storage fills up.
+async function editLibrary(edit) {
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(['moves', 'videos'], 'readwrite');
+    tx.oncomplete = resolve;
+    tx.onabort = () => reject(tx.error);
+    try {
+      edit(tx.objectStore('moves'), tx.objectStore('videos'));
+    } catch (error) {
+      tx.abort();
+      reject(error);
+    }
+  });
+}
+
+$('save').onclick = async () => {
+  const current = state;
+  const name = prompt('クリップ名（名前を変えると別のクリップとして保存）',
+    current.name ?? current.file.name.replace(/\.[^.]+$/, ''))?.trim();
+  if (!name) return;
+  const move = {
+    id: current.name === name && current.id ? current.id : crypto.randomUUID(),
+    sourceId: current.sourceId ?? crypto.randomUUID(), name, used: Date.now(),
+    start: current.start, end: current.end, crop: current.crop, rate: current.rate,
+  };
+  $('save').disabled = true;
+  $('saved').inert = true;
+  status('サイトに保存中…');
+  try {
+    await editLibrary((moves, videos) => {
+      if (!current.sourceId) videos.add({ id: move.sourceId, file: current.file });
+      moves.put(move);
+    });
+    Object.assign(current, { id: move.id, sourceId: move.sourceId, name });
+    if (current === state) status('「' + name + '」をこのブラウザに保存しました。');
+    await refreshLibrary();
+  } catch (error) {
+    if (current === state) status('保存に失敗しました。空き容量を確認してください。');
+  } finally {
+    $('save').disabled = false;
+    $('saved').inert = false;
+  }
+};
+
+async function deleteClip(move) {
+  if (!confirm('「' + move.name + '」をサイトから削除しますか？')) return;
+  $('save').disabled = true;
+  $('saved').inert = true;
+  let lastSource = false;
+  try {
+    await editLibrary((moves, videos) => {
+      moves.delete(move.id);
+      const remaining = moves.getAll();
+      remaining.onsuccess = () => {
+        if (!remaining.result.some(item => item.sourceId === move.sourceId)) {
+          lastSource = true;
+          videos.delete(move.sourceId);
+        }
+      };
+    });
+    if (lastSource && state?.sourceId === move.sourceId) state.sourceId = undefined;
+    if (state?.id === move.id) state.id = undefined;
+    status('クリップを削除しました。');
+    await refreshLibrary();
+  } catch {
+    status('削除できませんでした。');
+  } finally {
+    $('save').disabled = false;
+    $('saved').inert = false;
+  }
+}
+
 async function refreshLibrary() {
   const moves = await read('moves');
   moves.sort((a, b) => b.used - a.used);
@@ -255,7 +369,11 @@ async function refreshLibrary() {
         openVideo(source.file, move);
       } catch (error) { status(error.message); }
     };
-    item.append(open);
+    const remove = document.createElement('button');
+    remove.textContent = '削除';
+    remove.setAttribute('aria-label', move.name + 'を削除');
+    remove.onclick = () => deleteClip(move);
+    item.append(open, remove);
     return item;
   }));
 }
@@ -325,6 +443,7 @@ async function exportVideo() {
   const name = (file.name.replace(/\.[^.]+$/, '') || 'Motion Clip')
     .replace(/[<>:"/\\|?*]/g, '_');
   let input;
+  video.pause();
   exportBusy = true;
   $('export').disabled = true;
   clearExport();
@@ -347,8 +466,13 @@ async function exportVideo() {
     }
     const audioDiscarded = conversion.discardedTracks.some((entry) => entry.track.type === 'audio');
     const unchanged = () => state === current && current.start === start && current.end === end && current.crop === crop;
+    if (!unchanged()) return;
+    activeConversion = conversion;
+    let lastProgress;
     conversion.onProgress = (progress) => {
-      if (unchanged()) status('動画を作成中… ' + Math.round(progress * 100) + '%');
+      const percent = Math.round(progress * 100);
+      if (unchanged() && percent !== lastProgress) status('動画を作成中… ' + percent + '%');
+      lastProgress = percent;
     };
     await conversion.execute();
     if (!unchanged()) return;
@@ -357,9 +481,12 @@ async function exportVideo() {
     $('export').textContent = '共有シートを開く';
   } catch (error) {
     console.warn('Export:', error);
-    if (state === current) status('Could not export this clip. Try a shorter range or another video format.');
+    if (state === current && current.start === start && current.end === end && current.crop === crop) {
+      status('書き出せませんでした。範囲を短くしてお試しください。');
+    }
   } finally {
     input?.dispose();
+    activeConversion = undefined;
     exportBusy = false;
     $('export').disabled = false;
   }
@@ -379,10 +506,13 @@ $('rates').onclick = (event) => {
   if (video.paused) play().then(() => setRate(state.rate));
 };
 video.addEventListener('seeked', () => {
-  requestedTime = undefined;
+  if (pendingSeek !== undefined) flushSeek();
+  else if (!video.seeking) requestedTime = undefined;
   updateTime();
 });
-video.addEventListener('timeupdate', () => updateTime());
+video.addEventListener('timeupdate', () => {
+  if (video.paused) updateTime();
+});
 video.addEventListener('play', () => {
   cancelAnimationFrame(playbackTick);
   updateMode();
@@ -405,7 +535,7 @@ function scrub(time) {
 pointerDrag(timeline, (event, sessions) => {
   if (sessions.size) return;
   const edge = ['start', 'end'].includes(event.target.id) ? event.target.id : null;
-  const drag = { edge, resume: !video.paused, x: event.clientX, y: event.clientY,
+  const drag = { edge, width: timeline.clientWidth, resume: !video.paused, x: event.clientX, y: event.clientY,
     time: edge ? state[edge] : timelineTime(event) };
   video.pause();
   timeline.classList.add('dragging');
@@ -413,17 +543,22 @@ pointerDrag(timeline, (event, sessions) => {
   return drag;
 }, (event, drag) => {
   const fine = drag.y - event.clientY > 44;
-  const delta = (event.clientX - drag.x) / timeline.clientWidth;
+  const delta = (event.clientX - drag.x) / drag.width;
   drag.x = event.clientX;
   drag.time = clamp(drag.time + delta * (fine ? Math.min(3, video.duration / 5) : video.duration),
     drag.edge ? 0 : state.start, drag.edge ? video.duration : state.end);
-  $('scrubHint').textContent = fine ? '微調整中 · 指を下に戻すと通常速度' : '上にずらすと微調整';
+  if (fine !== drag.fine) $('scrubHint').textContent = fine ? '微調整中 · 指を下に戻すと通常速度' : '上にずらすと微調整';
+  drag.fine = fine;
   if (drag.edge) {
     setBoundary(drag.edge, drag.time);
     drag.time = state[drag.edge];
   } else scrub(drag.time);
 }, (_event, drag) => {
   timeline.classList.remove('dragging');
+  cancelAnimationFrame(seekTick);
+  seekTick = undefined;
+  flushSeek(true);
+  updateTime();
   $('scrubHint').textContent = '左右になぞって移動 · 指を上にずらすと微調整';
   if (drag.resume) play();
 });
@@ -497,9 +632,9 @@ pointerDrag($('picture'), (event, sessions) => {
   if (sessions.size === 1) {
     pinch = { ...pinchGeometry(new Map([...sessions, [event.pointerId, { x: event.clientX, y: event.clientY }]])), box: state.crop };
   }
-  return { x: event.clientX, y: event.clientY, edge: event.target.dataset.edge };
+  return { picture: $('picture').getBoundingClientRect(), x: event.clientX, y: event.clientY, edge: event.target.dataset.edge };
 }, (event, drag, sessions) => {
-  const picture = $('picture').getBoundingClientRect();
+  const picture = drag.picture;
   const dx = (event.clientX - drag.x) / picture.width;
   const dy = (event.clientY - drag.y) / picture.height;
   drag.x = event.clientX;
@@ -522,7 +657,7 @@ pointerDrag($('picture'), (event, sessions) => {
     state.crop = { x: clamp(x + dx, 0, 1 - w), y: clamp(y + dy, 0, 1 - h), w, h };
   }
   clearExport();
-  layout();
+  updateCropBox();
 }, () => { pinch = undefined; });
 
 $('export').onclick = saveToPhotos;
